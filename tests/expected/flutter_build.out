@@ -1,0 +1,12 @@
+Launching lib/main.dart on iPhone 17 in debug mode...
+Running pod install...
+Downloading 100%
+
+Waiting for the simulator to boot...  [x25]
+Xcode build done.                                            12.4s
+
+Error (Xcode): lib/main.dart:42:7: Error: The getter 'userName' isn't defined.
+warning: unused import 'package:http/http.dart'
+Read the docs
+Could not build the application for the simulator.
+Error launching application on iPhone 17.

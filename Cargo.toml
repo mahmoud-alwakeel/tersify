@@ -1,0 +1,12 @@
+[package]
+name = "tersify"
+version = "0.1.0"
+edition = "2024"
+description = "Shrink noisy command output so AI agents (and humans) can read it"
+license = "MIT"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+
+[profile.release]
+strip = true # smaller binary to download from the website
