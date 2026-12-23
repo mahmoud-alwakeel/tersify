@@ -3,7 +3,8 @@
 //! The work is a pipeline of small steps. Each step is a plain function
 //! that takes lines and gives back lines, and `shrink` chains them:
 //!
-//!   read lines -> clean each line -> squeeze blank lines -> collapse repeats -> print
+//!   read lines -> clean each line -> squeeze blank lines -> collapse repeats
+//!   -> collapse similar lines -> print
 
 use clap::Parser;
 use std::error::Error;
@@ -26,6 +27,10 @@ pub struct Args {
     #[arg(long)]
     pub keep_colors: bool,
 
+    /// Keep lines that are similar but not identical, instead of hiding the middle ones
+    #[arg(long)]
+    pub keep_similar: bool,
+
     /// Print how much smaller the output got (to stderr, so it doesn't mix with the output)
     #[arg(short, long)]
     pub stats: bool,
@@ -38,7 +43,7 @@ pub fn run(args: Args) -> MyResult<()> {
         input.extend(read_lines(reader)?);
     }
 
-    let output = shrink(&input, args.keep_colors);
+    let output = shrink(&input, args.keep_colors, args.keep_similar);
 
     let mut out = io::BufWriter::new(io::stdout().lock());
     for line in &output {
@@ -53,14 +58,19 @@ pub fn run(args: Args) -> MyResult<()> {
 }
 
 /// The whole pipeline in one place. Add new steps here.
-pub fn shrink(lines: &[String], keep_colors: bool) -> Vec<String> {
+pub fn shrink(lines: &[String], keep_colors: bool, keep_similar: bool) -> Vec<String> {
     let cleaned: Vec<String> = lines
         .iter()
         .map(|line| clean_line(line, keep_colors))
         .collect();
     let squeezed = squeeze_blank(cleaned);
-    collapse_repeats(squeezed)
-    // TODO (see ROADMAP.md): collapse_similar, keep_errors, limit_lines
+    let collapsed = collapse_repeats(squeezed);
+    if keep_similar {
+        collapsed
+    } else {
+        collapse_similar(collapsed)
+    }
+    // TODO (see ROADMAP.md): keep_errors, limit_lines
 }
 
 fn open(filename: &str) -> MyResult<Box<dyn BufRead>> {
@@ -184,6 +194,101 @@ fn with_count(line: String, count: usize) -> String {
     }
 }
 
+/// Words that mark a line as too important to hide.
+const IMPORTANT: [&str; 9] = [
+    "error",
+    "warn",
+    "fail",
+    "fatal",
+    "panic",
+    "exception",
+    "missing",
+    "denied",
+    "not found",
+];
+
+/// Runs shorter than this stay as they are: first + marker + last is already 3 lines.
+const MIN_SIMILAR: usize = 4;
+
+/// Step 4: many similar lines in a row become the first, a marker, and the last:
+///
+///   Compiling quote v1.0.47
+///   ... (15 similar lines)
+///   Compiling clap v4.6.10
+pub fn collapse_similar(lines: Vec<String>) -> Vec<String> {
+    let mut out = Vec::new();
+    // chunk_by cuts the list into runs of neighbours that have the same shape
+    for run in lines.chunk_by(|a, b| shape(a).is_some_and(|s| Some(s) == shape(b))) {
+        if run.len() < MIN_SIMILAR {
+            out.extend_from_slice(run);
+            continue;
+        }
+        out.push(run[0].clone());
+        out.push(format!("... ({} similar lines)", run.len() - 2));
+        out.push(run[run.len() - 1].clone());
+    }
+    out
+}
+
+/// The "shape" of a line: what is left when we ignore the parts that change.
+/// Two lines with the same shape are similar. None means "never hide this line".
+///
+/// - "Compiling syn v3.0.10"    -> "Compiling"            (an action word: ignore the rest)
+/// - "> Task :app:preBuild"     -> "> Task"               (the same thing in Gradle)
+/// - "Downloaded 12 of 300 MB"  -> "Downloaded # of # MB" (otherwise: ignore the numbers)
+/// - "Artifact 'Web' is skipped" -> "Artifact '' is skipped" (and names in single quotes)
+pub fn shape(line: &str) -> Option<String> {
+    let lower = line.to_lowercase();
+    if IMPORTANT.iter().any(|word| lower.contains(word)) {
+        return None;
+    }
+
+    let line = strip_timer(line);
+    if line.starts_with("> Task ") {
+        return Some("> Task".to_string());
+    }
+    let first_word = line.split_whitespace().next()?;
+    let is_action = first_word.starts_with(|c: char| c.is_uppercase())
+        && first_word.ends_with("ing")
+        && first_word.chars().all(char::is_alphabetic);
+    if is_action {
+        return Some(first_word.to_string());
+    }
+
+    // Only numbers and symbols? That is probably data (IPs, a table), so keep it.
+    if !line.contains(char::is_alphabetic) {
+        return None;
+    }
+    let mut masked = String::new();
+    let mut rest = line;
+    while let Some(c) = rest.chars().next() {
+        rest = &rest[c.len_utf8()..];
+        // A quote after a letter is an apostrophe ("isn't"), not the start of a name
+        let opens_name = c == '\'' && !masked.ends_with(char::is_alphanumeric);
+        if opens_name && let Some(end) = rest.find('\'') {
+            masked.push_str("''");
+            rest = &rest[end + 1..];
+        } else if !c.is_ascii_digit() {
+            masked.push(c);
+        } else if !masked.ends_with('#') {
+            masked.push('#'); // one '#' per number, so 9 and 10 look the same
+        }
+    }
+    Some(masked)
+}
+
+/// `flutter -v` starts every line with a timer: "[  +19 ms] text" or "[        ] text".
+/// Remove it, so that it doesn't make similar lines look different.
+fn strip_timer(line: &str) -> &str {
+    if let Some((timer, text)) = line.strip_prefix('[').and_then(|l| l.split_once("] ")) {
+        let timer = timer.trim();
+        if timer.is_empty() || (timer.starts_with('+') && timer.ends_with("ms")) {
+            return text;
+        }
+    }
+    line
+}
+
 /// "tersify: 5234 -> 48 lines, 412000 -> 3100 chars (99% smaller, ~102225 tokens saved)"
 /// Tokens are estimated as characters / 4, a common rule of thumb for English text.
 pub fn stats(input: &[String], output: &[String]) -> String {
@@ -247,6 +352,76 @@ mod tests {
             strings(&["wait  [x3]", "done", "wait"])
         );
         assert!(collapse_repeats(vec![]).is_empty());
+    }
+
+    #[test]
+    fn collapses_similar_actions() {
+        let input = strings(&[
+            "   Compiling quote v1.0.47",
+            "   Compiling syn v3.0.10",
+            "   Compiling heck v0.5.0",
+            "   Compiling clap v4.6.10",
+            "    Finished in 8.23s",
+        ]);
+        assert_eq!(
+            collapse_similar(input),
+            strings(&[
+                "   Compiling quote v1.0.47",
+                "... (2 similar lines)",
+                "   Compiling clap v4.6.10",
+                "    Finished in 8.23s",
+            ])
+        );
+    }
+
+    #[test]
+    fn collapses_lines_that_differ_in_numbers() {
+        let input = strings(&["got 8 of 11", "got 9 of 11", "got 10 of 11", "got 11 of 11"]);
+        assert_eq!(
+            collapse_similar(input),
+            strings(&["got 8 of 11", "... (2 similar lines)", "got 11 of 11"])
+        );
+    }
+
+    #[test]
+    fn shape_ignores_timers_and_quoted_names() {
+        let a = "[  +19 ms] Artifact 'Web' is not required, skipping update.";
+        let b = "[        ] Artifact 'GradleWrapper' is not required, skipping update.";
+        assert_eq!(shape(a), shape(b));
+        assert_eq!(shape("[  +2 ms] > Task :app:x"), shape("> Task :app:y"));
+        // apostrophes and other [tags] are normal text
+        assert_ne!(shape("it isn't a, it's x"), shape("it isn't b, it's x"));
+        assert_ne!(shape("[core] same text"), shape("[docs] same text"));
+    }
+
+    #[test]
+    fn keeps_short_runs() {
+        let input = strings(&["Compiling a", "Compiling b", "Compiling c"]);
+        assert_eq!(collapse_similar(input.clone()), input);
+    }
+
+    #[test]
+    fn never_hides_important_lines() {
+        let input = strings(&[
+            "Compiling a",
+            "Compiling b",
+            "Compiling c failed",
+            "Compiling d",
+            "Compiling e",
+            "error: line 1",
+            "error: line 2",
+            "error: line 3",
+            "error: line 4",
+        ]);
+        assert_eq!(collapse_similar(input.clone()), input);
+    }
+
+    #[test]
+    fn keeps_data_and_different_text() {
+        let numbers = strings(&["10.0.0.1", "10.0.0.2", "10.0.0.3", "10.0.0.4"]);
+        assert_eq!(collapse_similar(numbers.clone()), numbers);
+        let text = strings(&["one", "two", "three", "four"]);
+        assert_eq!(collapse_similar(text.clone()), text);
     }
 
     #[test]

@@ -4,15 +4,16 @@ Next steps, in a sensible order. Each one is a new function in `src/lib.rs`, add
 `shrink()`, with a unit test. Several match the weekly course exercises, so you can reuse
 what you learn there.
 
-**Deadlines:** ideas/prototype on **9 Dec**; final project on **21 Jan 2027** (end of day).
+**Deadlines:** ideas/prototype on **9 Dec**; final project on **27 Jan 2027, 13:00**
+(iLearn, checked 23 Dec; it was 21 Jan before, so check again).
 
 ## Features
 
-1. **Collapse similar lines** (`collapse_similar`). Like the `uniq_rs` exercise.
-   `Compiling foo v1.0`, `Compiling bar v2.3`, ... are different lines, but the same shape.
-   Idea: make a "shape" of each line by replacing every digit with `#`
-   (`Downloading 12/300` → `Downloading ##/###`). If many lines in a row share a shape,
-   keep the first and last and write `... (N similar lines)` between them.
+1. **Collapse similar lines** (`collapse_similar`). DONE on 23 Dec.
+   Masking digits alone was not enough (`Compiling syn v3` and `Compiling clap v4` still
+   differ), so lines are also grouped by action word. See `shape()`.
+   Finding: a real `flutter build apk -v` log is mostly JSON, XML and varied text, so
+   it only gets 19% smaller. Step 2 is what fixes that.
 
 2. **Errors only, with context** (`--errors`, `-C 3`). Like the `grep_rs` exercise.
    Keep lines containing `error`, `warning`, `failed`, `panic`, `exception` (ignore case),

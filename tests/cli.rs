@@ -62,3 +62,15 @@ fn missing_file_is_an_error() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("does-not-exist.log"), "got: {stderr}");
 }
+
+#[test]
+fn keep_similar_turns_off_merging() {
+    let log = b"Compiling a\nCompiling b\nCompiling c\nCompiling d\n";
+    let short = tersify(&[], log);
+    assert_eq!(
+        String::from_utf8_lossy(&short.stdout),
+        "Compiling a\n... (2 similar lines)\nCompiling d\n"
+    );
+    let full = tersify(&["--keep-similar"], log);
+    assert_eq!(full.stdout, log);
+}

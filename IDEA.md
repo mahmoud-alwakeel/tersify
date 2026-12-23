@@ -50,3 +50,7 @@ Working v0.1: colour/progress-bar stripping, blank-line squeezing, repeat collap
 What I learned from testing: on a real verbose `cargo build -vv` log it only saved 1%,
 because those lines are long and all different, not repeated. That's why the next
 features matter most: collapsing *similar* lines, and an errors-only mode.
+
+Update 23 Dec: similar lines are now merged. A normal `cargo build` log gets 76% smaller
+(19 → 4 lines), a real `flutter build apk -v` log 19% (3174 → 2953 lines). The verbose
+cargo log still saves only 1%. The errors-only mode is next.
